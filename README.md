@@ -53,12 +53,13 @@ Provenance is most valuable when it's queryable in the same graph as the data. "
 All data is **synthetic** (certificate numbers are prefixed `SYN-`, and companies are fictional). HalalTrace is an audit-support tool, **not** a halal determination. Final authority rests with the competent certification body (in Indonesia, BPJPH).
 
 ## Built with
-Relate by Neo4j · Cypher · Python · WebAssembly (`@relate/relate-wasm`) · JavaScript (ES modules) · SVG
+Relate by Neo4j · Cypher · Python · WebAssembly (@relate/relate-wasm) · JavaScript (ES modules) · SVG
 
 ## Try it
-- Code: `[[GitHub URL](https://github.com/nurainir/halaltracegraph/)]`
-- Live demo: `[[GitHub Pages URL](https://nurainir.github.io/halaltracegraph/)]`
+- Code:  [Github URL](https://github.com/nurainir/halaltracegraph/)`
+- Live demo: [Halal Trace Graph](https://nurainir.github.io/halaltracegraph/)
 
+## By
+Nur Aini Rakhmawati (Institut Teknologi Sepuluh Nopember (ITS)
+  
 
-
-Mau saya tulis ulang skrip video 2 menit dalam bahasa Inggris dengan skenario dan nama produk yang baru?
