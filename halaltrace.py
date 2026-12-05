@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""HalalTrace Graph: pelacak asal-usul kehalalan produk (bahan -> pemasok -> sertifikat)
-dengan jejak audit tool-call, terinspirasi cookbook "tool-call provenance" Relate.
+"""HalalTrace Graph: trace halal status from product to ingredient, supplier and certificate,
+with a tool-call audit trail (inspired by Relate's "tool-call provenance" cookbook).
 
-Pakai:
+Usage:
     pip install relate-db
-    python halaltrace.py setup            # skema + data sintetis ke halaltrace.relate
-    python halaltrace.py demo             # skenario demo lengkap + self-check
-    python halaltrace.py export           # tulis web/data.json untuk UI WASM
-    python halaltrace.py judge "Wafer Cokelat X"
-    python halaltrace.py impact SYN-HAL-0101
-    python halaltrace.py find "mono- dan digliserida asam lemak"
-    python halaltrace.py audit "Wafer Cokelat X"
+    python halaltrace.py setup            # schema + synthetic data into halaltrace.relate
+    python halaltrace.py demo             # full scenario run + self-checks
+    python halaltrace.py export           # write web/data.json for the WASM UI
+    python halaltrace.py judge "Chocolate Wafer X"
+    python halaltrace.py impact SYN-HAL-0109
+    python halaltrace.py find "mono and diglycerides of fatty acids"
+    python halaltrace.py audit "Sliced Cheese"
 
-SEMUA DATA ADALAH SINTETIS. Verdict di sini adalah alat bantu audit berbasis aturan,
-bukan penetapan halal. Otoritas akhir tetap BPJPH / lembaga berwenang.
+ALL DATA IS SYNTHETIC. Verdicts are rule-based audit support, not a halal determination.
+The final authority is the competent certification body (in Indonesia, BPJPH).
 """
 from __future__ import annotations
 
@@ -22,19 +22,15 @@ import math
 import re
 import sys
 import time
-from datetime import datetime, timezone
 
 import relate
 
+from catalog import (ANIMAL_ORIGINS, AS_OF, INGREDIENTS, KIND_LABEL, MEAT_SOURCE, ORIGINS, PRODUCTS,
+                     SCENARIO_CERTS, SUPPLY_CHAIN, to_ms, validate_catalog)
+
 DB_PATH = "halaltrace.relate"
-DEFAULT_AS_OF = "2026-12-04"  # tanggal "hari ini" untuk demo yang deterministik
+DEFAULT_AS_OF = AS_OF  # fixed "today" so the demo is deterministic
 ROW_LIMIT = 20
-HEWANI = {"sapi", "unggas", "babi", "serangga"}
-
-
-def to_ms(date_str: str) -> int:
-    d = datetime.strptime(date_str, "%Y-%m-%d").replace(tzinfo=timezone.utc)
-    return int(d.timestamp() * 1000)
 
 
 def now_ms() -> int:
@@ -42,7 +38,7 @@ def now_ms() -> int:
 
 
 # --------------------------------------------------------------------------- #
-# 1. Skema
+# 1. Schema
 # --------------------------------------------------------------------------- #
 SCHEMA = [
     "CREATE CONSTRAINT product_name IF NOT EXISTS FOR (p:Product) REQUIRE p.name IS UNIQUE",
@@ -52,72 +48,14 @@ SCHEMA = [
     "CREATE CONSTRAINT cert_no IF NOT EXISTS FOR (c:Certificate) REQUIRE c.no IS UNIQUE",
     "CREATE CONSTRAINT origin_name IF NOT EXISTS FOR (o:Origin) REQUIRE o.name IS UNIQUE",
     "CREATE CONSTRAINT session_id IF NOT EXISTS FOR (s:Session) REQUIRE s.id IS UNIQUE",
-    # sama seperti cookbook: satu ToolCall per (session, seq)
+    # as in the cookbook: one ToolCall per (session, seq)
     "CREATE CONSTRAINT call_key IF NOT EXISTS FOR (c:ToolCall) REQUIRE (c.session, c.seq) IS NODE KEY",
 ]
 
-# --------------------------------------------------------------------------- #
-# 2. Data sintetis
-# --------------------------------------------------------------------------- #
-ORIGINS = [
-    {"name": "nabati", "risk": "low"},
-    {"name": "mikrobial", "risk": "low"},
-    {"name": "sintetik", "risk": "low"},
-    {"name": "mineral", "risk": "low"},
-    {"name": "sapi", "risk": "needs_halal_slaughter"},
-    {"name": "unggas", "risk": "needs_halal_slaughter"},
-    {"name": "serangga", "risk": "syubhat"},
-    {"name": "babi", "risk": "haram"},
-]
-
-# (supplier, facility, cert_no, issuer, valid_until)  -- cert None = tanpa sertifikat
-SUPPLY_CHAIN = [
-    ("PT Gelindo Prima", "Pabrik Gelindo Cikarang", "SYN-HAL-0101", "BPJPH", "2026-10-31"),  # KEDALUWARSA
-    ("CV Emulsi Nusantara", "Pabrik Emulsi Bekasi", "SYN-HAL-0102", "BPJPH", "2027-08-15"),
-    ("PT Agro Sawit Lestari", "Refinery Sawit Dumai", "SYN-HAL-0103", "BPJPH", "2027-03-01"),
-    ("PT Susu Segar Raya", "Dairy Plant Pasuruan", "SYN-HAL-0104", "BPJPH", "2027-01-20"),
-    ("Aroma Cipta Boga", "Lab Perisa Tangerang", "SYN-HAL-0105", "BPJPH", "2027-06-30"),
-    ("BioEnzim Asia", "BioPlant Singapore", "SYN-HAL-0106", "Lembaga LN (diakui)", "2026-12-20"),  # segera habis
-    ("Lemak Nusantara Impor", "Gudang Lemak Tanjung Priok", None, None, None),  # tanpa sertifikat
-]
-
-# key, nama, alias, kritis, origin, pemasok, turunan_dari
-INGREDIENTS = [
-    ("terigu", "Tepung terigu", "gandum wheat flour", False, "nabati", None, None),
-    ("gula", "Gula", "sukrosa sugar", False, "nabati", None, None),
-    ("garam", "Garam", "sodium chloride", False, "mineral", None, None),
-    ("minyak-sawit", "Minyak sawit", "palm oil cpo", False, "nabati", "PT Agro Sawit Lestari", None),
-    ("lesitin", "Lesitin kedelai", "E322 emulsifier soy lecithin", True, "nabati", "PT Agro Sawit Lestari", None),
-    ("e471", "Emulsifier E471", "mono dan digliserida asam lemak mono diglycerides of fatty acids", True,
-     None, "CV Emulsi Nusantara", None),  # asal-usul TIDAK diketahui
-    ("gelatin", "Gelatin sapi", "gelatin gelling agent bovine", True, "sapi", "PT Gelindo Prima", None),
-    ("karmin", "Pewarna karmin", "E120 carmine cochineal pewarna merah", True, "serangga", "Aroma Cipta Boga", None),
-    ("vanila", "Perisa vanila", "vanilla flavour pelarut etanol ethanol", True, "sintetik", "Aroma Cipta Boga", None),
-    ("susu-bubuk", "Susu bubuk", "skim milk powder susu", True, "sapi", "PT Susu Segar Raya", None),
-    ("whey", "Protein susu", "whey protein konsentrat", True, "sapi", "PT Susu Segar Raya", "susu-bubuk"),
-    ("rennet", "Rennet mikrobial", "enzim pengental keju microbial rennet chymosin", True, "mikrobial",
-     "BioEnzim Asia", None),
-    ("l-sistein", "L-sistein", "E920 l-cysteine pelembut adonan dough conditioner", True, "unggas",
-     "BioEnzim Asia", None),
-    ("lard", "Shortening lemak babi", "lard shortening lemak hewani", True, "babi", "Lemak Nusantara Impor", None),
-    ("bumbu-soto", "Bumbu soto bubuk", "rempah soto seasoning", False, "nabati", None, None),
-]
-
-PRODUCTS = {
-    "Wafer Cokelat X": ["terigu", "gula", "minyak-sawit", "lesitin", "e471", "vanila", "susu-bubuk"],
-    "Permen Jeli Buah": ["gula", "gelatin", "karmin", "vanila"],
-    "Biskuit Krim Vanila": ["terigu", "gula", "minyak-sawit", "lesitin", "vanila", "l-sistein", "susu-bubuk"],
-    "Es Krim Stroberi": ["susu-bubuk", "gula", "gelatin", "karmin", "vanila"],
-    "Keju Slice Olahan": ["susu-bubuk", "whey", "rennet", "garam"],
-    "Mi Instan Soto": ["terigu", "minyak-sawit", "garam", "bumbu-soto", "lesitin"],
-    "Pia Kacang Impor": ["terigu", "gula", "lard"],
-}
-
 
 # --------------------------------------------------------------------------- #
-# 3. Embedding ringan untuk vector search (tanpa model eksternal)
-#    Hash trigram karakter -> vektor 96 dimensi ter-normalisasi.
-#    Di produksi: ganti dengan embedding model sungguhan; query-nya tidak berubah.
+# 2. Lightweight embedding for vector search (no external model)
+#    FNV-1a hash of character trigrams -> 96-dim L2-normalised vector (identical in the JS UI).
 # --------------------------------------------------------------------------- #
 DIM = 96
 
@@ -140,43 +78,35 @@ def embed(text: str) -> list[float]:
 
 
 # --------------------------------------------------------------------------- #
-# 4. Setup & seed
+# 3. Seed
 # --------------------------------------------------------------------------- #
 def seed_statements() -> list[tuple[str, dict]]:
-    """Semua statement seed (cypher, params). Dipakai Python dan diekspor ke UI WASM."""
+    """All seed statements (cypher, params). Used by Python and exported to the WASM UI."""
+    validate_catalog()
     out: list[tuple[str, dict]] = [(stmt, {}) for stmt in SCHEMA]
     out.append(("UNWIND $rows AS r MERGE (o:Origin {name: r.name}) SET o.risk = r.risk", {"rows": ORIGINS}))
 
-    certs = [
-        {"sup": s, "fac": f, "no": no, "issuer": iss, "until": to_ms(u) if u else None}
-        for s, f, no, iss, u in SUPPLY_CHAIN
-    ]
+    sup_rows = [{"sup": s, "kind": k, "fac": f, "no": no, "issuer": iss, "until": to_ms(u) if u else None}
+                for s, k, f, no, iss, u in SUPPLY_CHAIN]
     out.append((
         """
         UNWIND $rows AS r
-        MERGE (s:Supplier {name: r.sup})
+        MERGE (s:Supplier {name: r.sup}) SET s.kind = r.kind
         MERGE (f:Facility {name: r.fac})
         MERGE (s)-[:OPERATES]->(f)
         FOREACH (_ IN CASE WHEN r.no IS NULL THEN [] ELSE [1] END |
             MERGE (c:Certificate {no: r.no}) SET c.issuer = r.issuer, c.valid_until = r.until
             MERGE (f)-[:HOLDS]->(c))
-        """,
-        {"rows": certs},
-    ))
+        """, {"rows": sup_rows}))
 
-    ing_rows = [
-        {"key": k, "name": n, "aliases": a, "critical": crit, "emb": embed(f"{n} {a}"),
-         "origin": o, "sup": s, "from": d}
-        for k, n, a, crit, o, s, d in INGREDIENTS
-    ]
+    ing_rows = [{"key": k, "name": n, "aliases": a, "critical": crit, "emb": embed(f"{n} {a}"),
+                 "origin": o, "sup": s, "from": d} for k, n, a, crit, o, s, d in INGREDIENTS]
     out.append((
         """
         UNWIND $rows AS r
         MERGE (i:Ingredient {key: r.key})
         SET i.name = r.name, i.aliases = r.aliases, i.critical = r.critical, i.emb = r.emb
-        """,
-        {"rows": ing_rows},
-    ))
+        """, {"rows": ing_rows}))
     out.append((
         """
         UNWIND $rows AS r
@@ -187,9 +117,7 @@ def seed_statements() -> list[tuple[str, dict]]:
             MERGE (s:Supplier {name: r.sup}) MERGE (i)-[:SUPPLIED_BY]->(s))
         FOREACH (_ IN CASE WHEN r.from IS NULL THEN [] ELSE [1] END |
             MERGE (d:Ingredient {key: r.from}) MERGE (i)-[:DERIVED_FROM]->(d))
-        """,
-        {"rows": ing_rows},
-    ))
+        """, {"rows": ing_rows}))
 
     prod_rows = [{"name": p, "keys": ks} for p, ks in PRODUCTS.items()]
     out.append((
@@ -200,9 +128,7 @@ def seed_statements() -> list[tuple[str, dict]]:
         UNWIND r.keys AS k
         MATCH (i:Ingredient {key: k})
         MERGE (p)-[:CONTAINS]->(i)
-        """,
-        {"rows": prod_rows},
-    ))
+        """, {"rows": prod_rows}))
     return out
 
 
@@ -217,15 +143,14 @@ def setup(conn, reset: bool = True) -> None:
 def open_session(conn, session_id: str, agent: str) -> None:
     conn.cursor().execute(
         "MERGE (s:Session {id: $id}) ON CREATE SET s.agent = $agent, s.started = $ts, s.n = 0",
-        {"id": session_id, "agent": agent, "ts": now_ms()},
-    )
+        {"id": session_id, "agent": agent, "ts": now_ms()})
 
 
 # --------------------------------------------------------------------------- #
-# 5. Tool Cypher (setiap body mengembalikan `answer` untuk agen & `touched` untuk audit)
+# 4. Tool Cypher (each body returns `answer` for the agent and `touched` for the audit)
 # --------------------------------------------------------------------------- #
 TOOLS = {
-    # Vector search: cocokkan teks label bebas ke bahan kanonik
+    # Vector search: match free label text to canonical ingredients
     "find_ingredient": ("read", """
         MATCH (i:Ingredient)
         WITH i, vector.similarity.cosine(i.emb, $q) AS score
@@ -234,7 +159,7 @@ TOOLS = {
         RETURN {key: i.key, name: i.name, critical: i.critical,
                 score: round(score * 1000) / 1000} AS answer, [i] AS touched
     """),
-    # Temuan per bahan (termasuk bahan turunan sampai 3 tingkat)
+    # Findings per ingredient, including derived ingredients up to 3 levels
     "collect_findings": ("read", """
         MATCH (p:Product {name: $product})-[:CONTAINS]->(top:Ingredient)
         MATCH (top)-[:DERIVED_FROM*0..3]->(i:Ingredient)
@@ -243,13 +168,13 @@ TOOLS = {
         OPTIONAL MATCH (s)-[:OPERATES]->(:Facility)-[:HOLDS]->(c:Certificate)
         WITH top, i, o, s, collect(c.valid_until) AS untils, collect(c.no) AS nos, collect(c) AS cs
         ORDER BY top.key, i.key LIMIT $tc_lim
-        RETURN {ingredient: i.name, via: top.name, critical: i.critical, origin: o.name,
-                supplier: s.name, certs: nos,
+        RETURN {ingredient: i.name, key: i.key, via: top.name, critical: i.critical, origin: o.name,
+                supplier: s.name, supplier_kind: s.kind, certs: nos,
                 cert_until: CASE WHEN size(untils) = 0 THEN null
                                  ELSE reduce(m = 0, x IN untils | CASE WHEN x > m THEN x ELSE m END) END
                } AS answer, [i] + cs AS touched
     """),
-    # Dampak jika sebuah sertifikat bermasalah
+    # Impact if a certificate has a problem
     "impact_of_cert": ("read", """
         MATCH (c:Certificate {no: $cert})<-[:HOLDS]-(:Facility)<-[:OPERATES]-(s:Supplier)
         MATCH (i:Ingredient)-[:SUPPLIED_BY]->(s)
@@ -259,7 +184,7 @@ TOOLS = {
         RETURN {product: p.name, ingredient: i.name, supplier: s.name, cert: c.no} AS answer,
                [p, i, c] AS touched
     """),
-    # Tulis verdict baru; yang lama ditandai current=false; hubungkan ke ToolCall bukti
+    # Write a new verdict; mark the old one current=false; link to the evidence ToolCall
     "record_verdict": ("write", """
         MATCH (p:Product {name: $product})
         OPTIONAL MATCH (p)-[:HAS_VERDICT]->(old:Verdict {current: true})
@@ -275,7 +200,7 @@ TOOLS = {
         CREATE (i:Ingredient {key: $key, name: $ing_name, aliases: $aliases, critical: $critical, emb: $emb})
         RETURN {key: i.key, name: i.name} AS answer, [i] AS touched
     """),
-    # Simulasi perubahan sertifikat (cabut / perpanjang)
+    # Simulate a certificate change (revoke / renew)
     "update_certificate": ("write", """
         MATCH (c:Certificate {no: $cert})
         SET c.valid_until = $valid_until
@@ -285,7 +210,7 @@ TOOLS = {
 
 
 # --------------------------------------------------------------------------- #
-# 6. Tracer: satu statement = tool Cypher + ToolCall + edge TOUCHED (atomik)
+# 5. Tracer: one statement = tool Cypher + ToolCall + TOUCHED edges (atomic)
 # --------------------------------------------------------------------------- #
 TRACE_TEMPLATE = """
 CALL () {{ {body} }}
@@ -309,21 +234,21 @@ RETURN c.seq AS seq
 
 
 def hint_for(err: Exception) -> str:
-    """Pesan error yang menjelaskan cara memperbaiki, untuk dibaca agen."""
+    """Error hint that explains how to fix the call, written for the agent."""
     msg = str(err)
     if "ConstraintValidationFailed" in msg:
-        return "Constraint dilanggar: pastikan properti kunci (mis. session+seq, no sertifikat, key bahan) lengkap dan unik."
+        return "Constraint violated: make sure key properties (session+seq, certificate no, ingredient key) are complete and unique."
     if "syntax" in msg.lower():
-        return "Sintaks Cypher salah: periksa tanda kurung, nama label, dan parameter ($...) yang dipakai."
+        return "Cypher syntax error: check parentheses, label names and the $parameters used."
     if "by zero" in msg:
-        return "Pembagian dengan nol: tambahkan guard CASE WHEN x = 0 THEN null ELSE ... END."
-    if "Parameter" in msg or "parameter" in msg:
-        return "Parameter hilang: kirim semua parameter yang dipakai query."
-    return "Periksa nama tool dan parameter. Gunakan find_ingredient untuk mencari key bahan yang valid."
+        return "Division by zero: guard with CASE WHEN x = 0 THEN null ELSE ... END."
+    if "parameter" in msg.lower():
+        return "Missing parameter: pass every parameter the query uses."
+    return "Check the tool name and parameters. Use find_ingredient to look up a valid ingredient key."
 
 
 class Tracer:
-    """Membungkus tool Cypher. Dipakai per-agen: satu koneksi + satu session."""
+    """Wraps tool Cypher. One connection + one session per agent."""
 
     def __init__(self, conn, session_id: str, agent: str):
         self.conn, self.sid, self.agent = conn, session_id, agent
@@ -331,8 +256,8 @@ class Tracer:
 
     def call(self, name: str, ask: str, params: dict | None = None, limit: int = ROW_LIMIT) -> dict:
         if name not in TOOLS:
-            return self._fail(name, ask, ValueError(f"Tool tidak dikenal: {name}"),
-                              f"Tool yang tersedia: {', '.join(sorted(TOOLS))}")
+            return self._fail(name, ask, ValueError(f"Unknown tool: {name}"),
+                              f"Available tools: {', '.join(sorted(TOOLS))}")
         kind, body = TOOLS[name]
         status = "read" if kind == "read" else "committed"
         p = dict(params or {})
@@ -344,7 +269,7 @@ class Tracer:
             cur.execute(TRACE_TEMPLATE.format(body=body), p)
             row = cur.fetchone()
             self.conn.commit()
-        except Exception as e:  # noqa: BLE001 - kita ingin semua error tercatat
+        except Exception as e:  # noqa: BLE001 - every error must be recorded
             try:
                 self.conn.rollback()
             finally:
@@ -356,11 +281,11 @@ class Tracer:
         truncated = len(rows) > limit
         out = {"ok": True, "seq": row["seq"], "rows": rows[:limit], "truncated": truncated}
         if truncated:
-            out["note"] = f"Hasil dipotong {limit} baris. Persempit filter atau naikkan limit."
+            out["note"] = f"Result truncated to {limit} rows. Narrow the filter or raise the limit."
         return out
 
     def _fail(self, name: str, ask: str, err: Exception, hint: str) -> dict:
-        # catatan kegagalan ditulis terpisah (statement sendiri), tanpa edge TOUCHED
+        # the failure is written in its own statement, without TOUCHED edges
         text = f"{type(err).__name__}: {err}"
         cur = self.conn.cursor()
         row = cur.execute(FAIL_TEMPLATE, {"tc_sid": self.sid, "tc_ts": now_ms(), "tc_name": name,
@@ -369,51 +294,59 @@ class Tracer:
 
 
 # --------------------------------------------------------------------------- #
-# 7. Aturan verdict (deterministik; titik sambung untuk agen LLM)
+# 6. Verdict rules (deterministic; the hook where an LLM agent plugs in)
 # --------------------------------------------------------------------------- #
+def assess(f: dict, as_of_ms: int) -> list[tuple[str, str]]:
+    """Findings for one ingredient: list of (severity, message); severity haram | doubtful | warn."""
+    ing, origin, out = f["ingredient"], f["origin"], []
+    if origin == "pork":
+        return [("haram", f"{ing}: pork-derived")]
+    if origin == "insect":
+        out.append(("doubtful", f"{ing}: insect-derived, needs a religious ruling"))
+    if f["critical"] and origin is None:
+        out.append(("doubtful", f"{ing}: origin of a critical ingredient is unknown"))
+    if not f["supplier"]:
+        out.append(("doubtful", f"{ing}: no supplier recorded"))
+        return out
+    if origin in MEAT_SOURCE and f.get("supplier_kind") != MEAT_SOURCE[origin]:
+        need = KIND_LABEL[MEAT_SOURCE[origin]]
+        out.append(("doubtful", f"{ing}: {origin} must come from a {need}, but {f['supplier']} is not one"))
+    if f["critical"] or origin in ANIMAL_ORIGINS:
+        if f["cert_until"] is None:
+            out.append(("doubtful", f"{ing}: supplier {f['supplier']} has no halal certificate"))
+        elif f["cert_until"] < as_of_ms:
+            out.append(("doubtful", f"{ing}: certificate {f['certs'][0]} ({f['supplier']}) expired"))
+        else:
+            days = (f["cert_until"] - as_of_ms) // 86_400_000
+            if days <= 30:
+                out.append(("warn", f"{ing}: certificate {f['certs'][0]} expires in {days} days"))
+    return out
+
+
 def decide(findings: list[dict], as_of: str) -> tuple[str, list[str], list[str]]:
     as_of_ms = to_ms(as_of)
-    rank = {"halal": 0, "syubhat": 1, "haram": 2}
+    rank = {"halal": 0, "doubtful": 1, "haram": 2}
     status, reasons, warnings = "halal", [], []
-
-    def bump(new: str, msg: str):
-        nonlocal status
-        if rank[new] > rank[status]:
-            status = new
-        reasons.append(msg)
-
     for f in findings:
-        ing, origin = f["ingredient"], f["origin"]
-        if origin == "babi":
-            bump("haram", f"{ing}: asal babi")
-            continue
-        if origin == "serangga":
-            bump("syubhat", f"{ing}: asal serangga, perlu kajian kehalalan")
-        if f["critical"] and origin is None:
-            bump("syubhat", f"{ing}: asal-usul bahan kritis tidak diketahui")
-        if f["critical"] or origin in HEWANI:
-            if f["supplier"] is None:
-                bump("syubhat", f"{ing}: tidak ada pemasok tercatat")
-            elif f["cert_until"] is None:
-                bump("syubhat", f"{ing}: pemasok {f['supplier']} tidak punya sertifikat")
-            elif f["cert_until"] < as_of_ms:
-                bump("syubhat", f"{ing}: sertifikat {f['certs'][0]} ({f['supplier']}) kedaluwarsa")
-            else:
-                days = (f["cert_until"] - as_of_ms) // 86_400_000
-                if days <= 30:
-                    warnings.append(f"{ing}: sertifikat {f['certs'][0]} habis dalam {days} hari")
+        for sev, msg in assess(f, as_of_ms):
+            if sev == "warn":
+                warnings.append(msg)
+                continue
+            if rank[sev] > rank[status]:
+                status = sev
+            reasons.append(msg)
     return status, reasons, warnings
 
 
 def judge_product(tracer: Tracer, product: str, as_of: str = DEFAULT_AS_OF) -> dict:
-    ev = tracer.call("collect_findings", f"kumpulkan temuan {product}", {"product": product}, limit=100)
+    ev = tracer.call("collect_findings", f"collect findings for {product}", {"product": product}, limit=100)
     if not ev["ok"]:
         return ev
     if not ev["rows"]:
-        return {"ok": False, "error": f"Produk '{product}' tidak ditemukan atau tanpa bahan",
-                "hint": "Periksa ejaan nama produk persis seperti di graf."}
+        return {"ok": False, "error": f"Product '{product}' not found or has no ingredients",
+                "hint": "Check the spelling; it must match the product name in the graph exactly."}
     status, reasons, warnings = decide(ev["rows"], as_of)
-    res = tracer.call("record_verdict", f"simpan verdict {product}",
+    res = tracer.call("record_verdict", f"save verdict for {product}",
                       {"product": product, "status": status, "reasons": reasons, "warnings": warnings,
                        "as_of": as_of, "session": tracer.sid, "evidence_seq": ev["seq"]})
     if res["ok"]:
@@ -423,10 +356,10 @@ def judge_product(tracer: Tracer, product: str, as_of: str = DEFAULT_AS_OF) -> d
 
 
 # --------------------------------------------------------------------------- #
-# 8. Query audit
+# 7. Audit queries
 # --------------------------------------------------------------------------- #
 def audit_trail(conn, product: str) -> list[dict]:
-    """Verdict -> ToolCall bukti -> node yang disentuh bukti itu."""
+    """Verdict -> evidence ToolCall -> nodes that call touched."""
     cur = conn.cursor()
     cur.execute(
         """
@@ -447,7 +380,7 @@ def failed_calls(conn) -> list[dict]:
     return cur.fetchall()
 
 
-def who_read_ingredient(conn, key: str) -> list[dict]:
+def who_touched_ingredient(conn, key: str) -> list[dict]:
     cur = conn.cursor()
     cur.execute(
         """
@@ -457,117 +390,174 @@ def who_read_ingredient(conn, key: str) -> list[dict]:
     return cur.fetchall()
 
 
+def verdict_map(conn) -> dict[str, str]:
+    cur = conn.cursor()
+    cur.execute("MATCH (p:Product)-[:HAS_VERDICT]->(v:Verdict {current: true}) RETURN p.name AS p, v.status AS s")
+    return {r["p"]: r["s"] for r in cur.fetchall()}
+
+
 # --------------------------------------------------------------------------- #
-# 9. Demo + self-check
+# 8. Demo + self-check
 # --------------------------------------------------------------------------- #
 def show(title: str, obj) -> None:
     print(f"\n=== {title} ===")
-    print(json.dumps(obj, ensure_ascii=False, indent=2, default=str) if not isinstance(obj, str) else obj)
+    print(obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False, indent=2, default=str))
+
+
+def products_with(*keys: str) -> set[str]:
+    return {p for p, ks in PRODUCTS.items() if any(k in ks for k in keys)}
 
 
 def demo(db_path: str = DB_PATH) -> None:
+    summary = validate_catalog()
+    show("0. catalog integrity", summary)
     conn = relate.connect(db_path)
     setup(conn)
     parser = Tracer(conn, "s-parser", "ingredient-parser")
     auditor = Tracer(conn, "s-auditor", "supplier-auditor")
     judge = Tracer(conn, "s-judge", "verdict-agent")
 
-    # 1) Vector search: label bebas -> bahan kanonik
-    r = parser.call("find_ingredient", "label: 'mono- dan digliserida asam lemak'",
-                    {"q": embed("mono- dan digliserida asam lemak"), "min_score": 0.2}, limit=3)
-    show("1. find_ingredient (vector search)", r["rows"])
-    assert r["rows"][0]["key"] == "e471", "pencocokan fuzzy harus menemukan E471"
+    # 0b) graph-level integrity: every ingredient has a supplier; staples are certified
+    cur = conn.cursor()
+    cur.execute("MATCH (i:Ingredient) WHERE NOT (i)-[:SUPPLIED_BY]->(:Supplier) RETURN count(i) AS n")
+    assert cur.fetchone()["n"] == 0, "every ingredient must have a supplier"
+    cur.execute("MATCH (p:Product) RETURN count(p) AS n")
+    assert cur.fetchone()["n"] == 50
 
-    # 2) Verdict semua produk
-    verdicts = {}
+    # 1) vector search
+    r = parser.call("find_ingredient", "label: 'mono and diglycerides of fatty acids'",
+                    {"q": embed("mono and diglycerides of fatty acids"), "min_score": 0.2}, limit=3)
+    show("1. find_ingredient (vector search)", r["rows"])
+    assert r["rows"][0]["key"] == "e471", "fuzzy match must find E471"
+    r2 = parser.call("find_ingredient", "label: 'mono dan digliserida asam lemak'",
+                     {"q": embed("mono dan digliserida asam lemak"), "min_score": 0.2}, limit=3)
+    assert r2["rows"][0]["key"] == "e471", "Indonesian label text must also find E471"
+
+    # 2) verdicts for all 50 products
     for p in PRODUCTS:
         res = judge_product(judge, p)
         assert res["ok"], res
-        verdicts[p] = res["verdict"]
-    show("2. verdict awal", {p: (v["status"], v["reasons"], v["warnings"]) for p, v in verdicts.items()})
-    expect = {"Wafer Cokelat X": "syubhat", "Permen Jeli Buah": "syubhat", "Biskuit Krim Vanila": "halal",
-              "Es Krim Stroberi": "syubhat", "Keju Slice Olahan": "halal", "Mi Instan Soto": "halal",
-              "Pia Kacang Impor": "haram"}
-    assert {p: v["status"] for p, v in verdicts.items()} == expect
+    vm = verdict_map(conn)
+    counts = {s: sum(1 for v in vm.values() if v == s) for s in ("halal", "doubtful", "haram")}
+    show("2. initial verdicts", counts)
+    assert len(vm) == 50
+    expect = {"Chocolate Wafer X": "doubtful", "Fruit Jelly Candy": "doubtful", "Strawberry Ice Cream": "doubtful",
+              "Teriyaki Glaze": "doubtful", "Hard Candy Mix": "doubtful", "Sliced Cheese": "halal",
+              "Vegan Fruit Gummies": "halal", "Imported Pork Pie": "haram", "Pork Gelatin Marshmallow": "haram"}
+    for p, s in expect.items():
+        assert vm[p] == s, (p, vm[p], s)
+    # every product using chicken or beef is halal, and its meat comes from a certified slaughterhouse
+    meat_keys = [i[0] for i in INGREDIENTS if i[4] in MEAT_SOURCE]
+    meat_products = products_with(*meat_keys)
+    assert len(meat_products) >= 12
+    assert all(vm[p] == "halal" for p in meat_products), {p: vm[p] for p in meat_products if vm[p] != "halal"}
+    show("   meat products (chicken/beef) verdicts", {p: vm[p] for p in sorted(meat_products)})
 
-    # 3) Dampak sertifikat
-    imp = auditor.call("impact_of_cert", "produk terdampak sertifikat SYN-HAL-0101", {"cert": "SYN-HAL-0101"})
-    show("3. impact_of_cert SYN-HAL-0101 (kedaluwarsa)", imp["rows"])
-    assert {r["product"] for r in imp["rows"]} == {"Permen Jeli Buah", "Es Krim Stroberi"}
+    # 2b) rule check: meat from a non-slaughterhouse supplier must NOT pass
+    fake = {"ingredient": "Chicken breast", "origin": "chicken", "critical": True, "supplier": "Wet Market Trader",
+            "supplier_kind": "ingredient", "certs": ["SYN-X"], "cert_until": to_ms("2027-01-01")}
+    st, why, _ = decide([fake], DEFAULT_AS_OF)
+    assert st == "doubtful" and "poultry slaughterhouse" in why[0].lower(), why
 
-    # 4) Error yang menjelaskan cara memperbaiki
-    bad = auditor.call("impact_of_cert", "tanpa parameter cert", {})
-    show("4. error agent-ready", {k: bad.get(k) for k in ("ok", "error", "hint")})
+    # 3) impact of the expired gelatin certificate
+    imp = auditor.call("impact_of_cert", "products affected by SYN-HAL-0109", {"cert": "SYN-HAL-0109"})
+    show("3. impact_of_cert SYN-HAL-0109 (expired)", sorted({x["product"] for x in imp["rows"]}))
+    assert {x["product"] for x in imp["rows"]} == products_with("gelatin")
+
+    # 4) agent-ready errors
+    bad = auditor.call("impact_of_cert", "missing parameter", {})
+    show("4. agent-ready error", {k: bad.get(k) for k in ("ok", "error", "hint")})
     assert not bad["ok"] and bad["hint"]
-    unknown = auditor.call("hapus_semua", "tool salah")
-    assert not unknown["ok"] and "Tool yang tersedia" in unknown["hint"]
+    unknown = auditor.call("delete_everything", "wrong tool")
+    assert not unknown["ok"] and "Available tools" in unknown["hint"]
 
-    # 5) Row limit
-    lim = auditor.call("impact_of_cert", "uji row limit", {"cert": "SYN-HAL-0103"}, limit=2)
+    # 5) row limit
+    lim = auditor.call("impact_of_cert", "row limit test", {"cert": "SYN-HAL-0101"}, limit=2)
     show("5. row limit", {"rows": len(lim["rows"]), "truncated": lim["truncated"], "note": lim.get("note")})
     assert lim["truncated"] and len(lim["rows"]) == 2
 
-    # 6) Skenario: sertifikat BioEnzim dicabut -> Keju Slice berubah
-    auditor.call("update_certificate", "simulasi pencabutan SYN-HAL-0106",
-                 {"cert": "SYN-HAL-0106", "valid_until": to_ms("2026-11-30")})
-    after = judge_product(judge, "Keju Slice Olahan")
-    show("6. Keju Slice setelah SYN-HAL-0106 dicabut", after["verdict"])
-    assert after["verdict"]["status"] == "syubhat"
-    trail = audit_trail(conn, "Keju Slice Olahan")
-    show("   jejak audit Keju Slice (verdict -> tool call bukti)", trail)
+    # 6a) scenario: BioEnzyme certificate revoked
+    enz = SCENARIO_CERTS["enzyme"]
+    auditor.call("update_certificate", f"simulate revocation of {enz}", {"cert": enz, "valid_until": to_ms("2026-11-30")})
+    imp = auditor.call("impact_of_cert", f"products affected by {enz}", {"cert": enz}, limit=100)
+    flipped = sorted({x["product"] for x in imp["rows"]})
+    for p in flipped:
+        assert judge_product(judge, p)["ok"]
+    vm2 = verdict_map(conn)
+    show("6a. BioEnzyme revoked -> now doubtful", {p: vm2[p] for p in flipped})
+    assert all(vm2[p] == "doubtful" for p in flipped) and "Sliced Cheese" in flipped
+    trail = audit_trail(conn, "Sliced Cheese")
     assert len(trail) == 2 and sum(1 for t in trail if t["current"]) == 1
+    show("   audit trail Sliced Cheese", trail)
 
-    # 7) Banyak agen, satu graf: tiap agen = satu Session pada koneksi penulis yang sama.
-    #    Relate = satu penulis per file & thread-affine, jadi penulisan diserialkan; transaksi
-    #    menjamin tiap tool call atomik. Tiga agen bergantian menulis verdict tanpa saling menimpa.
+    # 6b) scenario: poultry slaughterhouse certificate revoked
+    rpu = SCENARIO_CERTS["poultry"]
+    auditor.call("update_certificate", f"simulate revocation of {rpu}", {"cert": rpu, "valid_until": to_ms("2026-11-30")})
+    imp = auditor.call("impact_of_cert", f"products affected by {rpu}", {"cert": rpu}, limit=100)
+    chicken_hit = sorted({x["product"] for x in imp["rows"]})
+    for p in chicken_hit:
+        assert judge_product(judge, p)["ok"]
+    vm3 = verdict_map(conn)
+    show("6b. Mitra Poultry Slaughterhouse revoked -> now doubtful", {p: vm3[p] for p in chicken_hit})
+    assert chicken_hit and all(vm3[p] == "doubtful" for p in chicken_hit)
+    assert products_with("chicken-breast", "chicken-wings") <= set(chicken_hit)
+
+    # 7) many agents, one graph: separate sessions on the same writer connection
     agents = [judge, Tracer(conn, "s-judge2", "verdict-agent-2"), Tracer(conn, "s-judge3", "verdict-agent-3")]
+    names = list(PRODUCTS)[:12]
     for rnd in range(2):
-        for i, p in enumerate(PRODUCTS):
+        for i, p in enumerate(names):
             assert judge_product(agents[(i + rnd) % 3], p)["ok"]
-    cur = conn.cursor()
     cur.execute("MATCH (p:Product) OPTIONAL MATCH (p)-[:HAS_VERDICT]->(v:Verdict {current: true}) "
                 "RETURN p.name AS p, count(v) AS n")
-    assert all(r["n"] == 1 for r in cur.fetchall()), "tiap produk harus tepat 1 verdict current"
+    assert all(r["n"] == 1 for r in cur.fetchall()), "exactly one current verdict per product"
     cur.execute("MATCH (c:ToolCall) RETURN c.session AS s, c.seq AS seq, count(*) AS n")
-    assert all(r["n"] == 1 for r in cur.fetchall()), "(session, seq) harus unik"
-    show("7. multi-agen satu graf", "3 agen x 14 verdict: tepat 1 verdict current per produk, seq unik")
+    assert all(r["n"] == 1 for r in cur.fetchall()), "(session, seq) must be unique"
+    show("7. multi-agent, one graph", "3 agents interleaved: exactly 1 current verdict per product, unique seq")
 
-    # 7b) Atomisitas: write yang melanggar constraint tidak meninggalkan sisa, kegagalan tercatat
+    # 7b) atomicity
     before = cur.execute("MATCH (i:Ingredient) RETURN count(i) AS n").fetchone()["n"]
-    dup = parser.call("add_ingredient", "tambah bahan duplikat",
-                      {"key": "gelatin", "ing_name": "Gelatin ganda", "aliases": "", "critical": True,
-                       "emb": embed("gelatin ganda")})
+    dup = parser.call("add_ingredient", "add duplicate ingredient",
+                      {"key": "gelatin", "ing_name": "Duplicate gelatin", "aliases": "", "critical": True,
+                       "emb": embed("duplicate gelatin")})
     after_n = cur.execute("MATCH (i:Ingredient) RETURN count(i) AS n").fetchone()["n"]
-    show("7b. atomisitas", {"ok": dup["ok"], "hint": dup.get("hint"), "bahan_sebelum": before, "bahan_sesudah": after_n})
+    show("7b. atomicity", {"ok": dup["ok"], "hint": dup.get("hint"), "before": before, "after": after_n})
     assert not dup["ok"] and before == after_n and "Constraint" in dup["hint"]
 
-    # 7c) Pembaca read_only pada file yang sama (mis. dashboard / WASM export)
+    # 7c) read-only reader on the same store
     conn.flush()
     try:
         ro = relate.connect(db_path, read_only=True)
         n = ro.cursor().execute("MATCH (v:Verdict {current: true}) RETURN count(v) AS n").fetchone()["n"]
-        show("7c. read_only reader", f"{n} verdict current terbaca")
+        show("7c. read_only reader", f"{n} current verdicts readable")
+        assert n == 50
         ro.close()
     except Exception as e:  # noqa: BLE001
-        show("7c. read_only reader", f"tidak bisa saat penulis terbuka: {e}")
+        show("7c. read_only reader", f"unavailable while the writer is open: {e}")
 
-    # 8) Audit: siapa saja yang menyentuh gelatin, dan kegagalan yang tercatat
-    show("8. who_read_ingredient('gelatin')", who_read_ingredient(conn, "gelatin")[:6])
-    show("   failed_calls", failed_calls(conn))
-    final = audit_trail(conn, "Permen Jeli Buah")
-    assert any(t["current"] and t["status"] == "syubhat" for t in final), "status di graf harus = hasil decide()"
-    print("\nSEMUA SELF-CHECK LULUS")
+    # 8) audit
+    show("8. who touched 'gelatin'", who_touched_ingredient(conn, "gelatin")[:5])
+    show("   failed calls", failed_calls(conn))
+    final = audit_trail(conn, "Fruit Jelly Candy")
+    assert any(t["current"] and t["status"] == "doubtful" for t in final), "graph status must equal decide()"
+    print("\nALL SELF-CHECKS PASSED")
     conn.close()
 
 
+# --------------------------------------------------------------------------- #
+# 9. Export for the WASM UI
+# --------------------------------------------------------------------------- #
 def export_web(path: str = "web/data.json") -> None:
-    """Ekspor sumber tunggal (seed, tool Cypher, template tracer) untuk UI WASM."""
+    """Export the single source of truth (seed, tool Cypher, tracer templates) for the WASM UI."""
     import os
     tmpl = lambda t: t.replace("{body}", "%BODY%").replace("{{", "{").replace("}}", "}")  # noqa: E731
     data = {
         "as_of_default": DEFAULT_AS_OF,
         "dim": DIM,
-        "hewani": sorted(HEWANI),
+        "animal_origins": sorted(ANIMAL_ORIGINS),
+        "meat_source": MEAT_SOURCE,
+        "kind_label": KIND_LABEL,
+        "scenario_certs": SCENARIO_CERTS,
         "seed": [{"q": " ".join(q.split()), "p": p} for q, p in seed_statements()],
         "tools": {n: {"kind": k, "body": " ".join(b.split())} for n, (k, b) in TOOLS.items()},
         "trace_template": " ".join(tmpl(TRACE_TEMPLATE).split()),
@@ -576,7 +566,7 @@ def export_web(path: str = "web/data.json") -> None:
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
-    print(f"Ditulis {path} ({os.path.getsize(path) // 1024} KB)")
+    print(f"Wrote {path} ({os.path.getsize(path) // 1024} KB)")
 
 
 # --------------------------------------------------------------------------- #
@@ -591,7 +581,7 @@ def main(argv: list[str]) -> None:
     conn = relate.connect(DB_PATH)
     if cmd == "setup":
         setup(conn)
-        print(f"Graf dibuat di {DB_PATH}")
+        print(f"Graph created at {DB_PATH}")
         return
     t = Tracer(conn, f"cli-{now_ms()}", "cli")
     arg = argv[2] if len(argv) > 2 else ""
