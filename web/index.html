@@ -1,52 +1,54 @@
 <!doctype html>
-<html lang="id">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HalalTrace Graph · jejak kehalalan bahan dan pemasok</title>
+<title>HalalTrace Graph · trace halal status from ingredient to supplier</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="top">
   <div class="brand">
-    <span class="logo" aria-hidden="true">
-      <svg viewBox="0 0 32 32" width="28" height="28"><circle cx="7" cy="16" r="4" fill="currentColor"/><circle cx="25" cy="7" r="4" fill="currentColor"/><circle cx="25" cy="25" r="4" fill="currentColor"/><path d="M10.5 14.5 21.5 8.5M10.5 17.5 21.5 23.5" stroke="currentColor" stroke-width="2" fill="none"/></svg>
-    </span>
+    <img class="its-logo" src="assets/its-logo.png" alt="ITS (Institut Teknologi Sepuluh Nopember) logo" height="48"
+         onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'logo-fallback',textContent:'ITS',title:'Place the ITS logo at web/assets/its-logo.png'}))">
     <div>
       <h1>HalalTrace Graph</h1>
-      <p>Dari produk ke bahan, pemasok, dan sertifikat, lengkap dengan jejak bukti.</p>
+      <p>From product to ingredient, supplier and certificate, with an evidence trail.</p>
     </div>
   </div>
   <div class="badges">
-    <span class="badge" id="engine-badge">Memuat engine…</span>
-    <span class="badge muted">Data sintetis · alat bantu audit, bukan penetapan halal</span>
+    <span class="badge" id="engine-badge">Loading engine…</span>
+    <span class="badge muted">Synthetic data · audit support, not a halal determination</span>
   </div>
 </header>
 
-<section class="toolbar" aria-label="Skenario">
+<section class="toolbar" aria-label="Scenarios">
   <label class="field">
-    <span>Tanggal acuan</span>
+    <span>Reference date</span>
     <input type="date" id="asof">
   </label>
-  <button id="btn-rejudge" class="btn primary">Nilai ulang semua produk</button>
-  <button id="btn-revoke" class="btn">Cabut sertifikat BioEnzim</button>
-  <button id="btn-error" class="btn">Picu error tool</button>
-  <button id="btn-reset" class="btn ghost">Pulihkan data</button>
+  <button id="btn-rejudge" class="btn primary">Re-evaluate all products</button>
+  <button id="btn-revoke-enzyme" class="btn">Revoke BioEnzyme certificate</button>
+  <button id="btn-revoke-poultry" class="btn">Revoke poultry slaughterhouse certificate</button>
+  <button id="btn-error" class="btn">Trigger tool error</button>
+  <button id="btn-reset" class="btn ghost">Reset data</button>
   <span class="hint" id="asof-hint" hidden></span>
 </section>
 
 <main class="grid">
   <aside class="col left">
     <section class="card">
-      <h2>Produk</h2>
-      <ul id="products" class="plist" role="listbox" aria-label="Daftar produk"></ul>
+      <h2>Products</h2>
+      <p id="summary" class="summary" aria-live="polite"></p>
+      <input id="product-filter" class="filter" type="search" placeholder="Filter products…" aria-label="Filter products">
+      <ul id="products" class="plist" role="listbox" aria-label="Product list"></ul>
     </section>
     <section class="card">
-      <h2>Cari bahan <small>vector search</small></h2>
+      <h2>Find ingredient <small>vector search</small></h2>
       <form id="find-form" class="find">
-        <input id="find-q" type="text" placeholder="mis. mono dan digliserida asam lemak" autocomplete="off" aria-label="Teks label bahan">
-        <button class="btn" type="submit">Cocokkan</button>
+        <input id="find-q" type="text" placeholder="e.g. mono and diglycerides of fatty acids" autocomplete="off" aria-label="Ingredient label text">
+        <button class="btn" type="submit">Match</button>
       </form>
       <ul id="find-results" class="results" aria-live="polite"></ul>
     </section>
@@ -55,13 +57,13 @@
   <section class="col center">
     <section class="card graphcard">
       <div class="cardhead">
-        <h2 id="graph-title">Pilih produk</h2>
-        <ul class="legend" aria-label="Legenda status">
-          <li><i class="dot ok"></i>✓ sesuai</li>
-          <li><i class="dot watch"></i>▲ perhatian</li>
-          <li><i class="dot warn"></i>! syubhat</li>
-          <li><i class="dot bad"></i>✕ haram / kedaluwarsa</li>
-          <li><i class="dot unknown"></i>? tidak diketahui</li>
+        <h2 id="graph-title">Select a product</h2>
+        <ul class="legend" aria-label="Status legend">
+          <li><i class="dot ok"></i>✓ compliant</li>
+          <li><i class="dot watch"></i>▲ expiring soon</li>
+          <li><i class="dot warn"></i>! doubtful (syubhat)</li>
+          <li><i class="dot bad"></i>✕ haram / expired</li>
+          <li><i class="dot unknown"></i>? unknown</li>
         </ul>
       </div>
       <div id="graph" class="graph"></div>
@@ -77,8 +79,8 @@
 
 <section class="card bottom">
   <div class="tabs" role="tablist">
-    <button role="tab" id="tab-log" aria-selected="true" aria-controls="panel-log">Log tool call <span id="log-count" class="count"></span></button>
-    <button role="tab" id="tab-cypher" aria-selected="false" aria-controls="panel-cypher">Cypher terakhir</button>
+    <button role="tab" id="tab-log" aria-selected="true" aria-controls="panel-log">Tool-call log <span id="log-count" class="count"></span></button>
+    <button role="tab" id="tab-cypher" aria-selected="false" aria-controls="panel-cypher">Latest Cypher</button>
   </div>
   <div id="panel-log" role="tabpanel" class="panel"></div>
   <div id="panel-cypher" role="tabpanel" class="panel" hidden></div>
