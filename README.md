@@ -60,6 +60,6 @@ Relate by Neo4j · Cypher · Python · WebAssembly (@relate/relate-wasm) · Java
 - Live demo: [Halal Trace Graph](https://nurainir.github.io/halaltracegraph/)
 
 ## By
-Nur Aini Rakhmawati (Institut Teknologi Sepuluh Nopember (ITS)
+[Nur Aini Rakhmawati](https://nurainir.github.io/) (Institut Teknologi Sepuluh Nopember (ITS)
   
 
