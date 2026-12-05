@@ -55,6 +55,15 @@ All data is **synthetic** (certificate numbers are prefixed `SYN-`, and companie
 ## Built with
 Relate by Neo4j · Cypher · Python · WebAssembly (@relate/relate-wasm) · JavaScript (ES modules) · SVG
 
+## Python
+    pip install -r requirements.txt
+    python catalog.py          # validate the catalog
+    python halaltrace.py demo  # full scenario run with self-checks
+    python halaltrace.py export
+
+## Web (WASM)
+    python -m http.server 8000 -d web
+
 ## Try it
 - Code:  [Github URL](https://github.com/nurainir/halaltracegraph/)`
 - Live demo: [Halal Trace Graph](https://nurainir.github.io/halaltracegraph/)
