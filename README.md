@@ -6,8 +6,6 @@
 ## Inspiration
 Halal status isn't a label on the box. It's a chain: product → ingredient → derived ingredient → supplier → facility → certificate. Sugar, salt, flour and processed seasonings sit in almost every product. Chicken and beef must come from a certified slaughterhouse. Additives such as gelatin, E471, rennet, L-cysteine and carmine can each come from halal or questionable sources. The evidence lives in PDFs and spreadsheets, so a simple question like *"if this slaughterhouse's certificate lapses, which products are affected?"* takes hours.
 
-The theme "Context, Connected" fits exactly: the answer lives in the relationships, not in any single record. We also borrowed a pattern from Relate's *tool-call provenance* cookbook: when an agent reaches a conclusion, the graph should show which tool call produced it and what evidence it touched.
-
 ## What it does
 - **Models a 50-product catalog** (63 ingredients, 27 suppliers) as a graph: products, ingredients (including derived ones), origins, suppliers, facilities and certificates.
 - **Enforces supply-chain rules in the data and the verdict engine:**
@@ -69,7 +67,9 @@ Relate by Neo4j · Cypher · Python · WebAssembly (@relate/relate-wasm) · Java
 - Live demo: [Halal Trace Graph](https://nurainir.github.io/halaltracegraph/)
 - [![Video](https://www.youtube.com/watch?v=oCFQ7eiGx0A)](https://www.youtube.com/watch?v=oCFQ7eiGx0A)
 
-## By
-[Nur Aini Rakhmawati](https://nurainir.github.io/) (Institut Teknologi Sepuluh Nopember (ITS)
+## AI assistance disclosure
+The code in this repository (Python engine, synthetic catalog, WASM web UI and demo-video tooling) was written with the
+help of [Claude](https://claude.ai) by Anthropic, working under the direction of the developer, [Nur Aini Rakhmawati](https://nurainir.github.io/)
+Claude also ran the self-checks and UI tests described above in its own sandbox. All data is synthetic.
   
 
