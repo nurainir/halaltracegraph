@@ -4,13 +4,14 @@ with a tool-call audit trail (inspired by Relate's "tool-call provenance" cookbo
 
 Usage:
     pip install relate-db
-    python halaltrace.py setup            # schema + synthetic data into halaltrace.relate
+    python halaltrace.py setup            # schema + synthetic data into data/graph/
     python halaltrace.py demo             # full scenario run + self-checks
     python halaltrace.py export           # write web/data.json for the WASM UI
     python halaltrace.py judge "Chocolate Wafer X"
     python halaltrace.py impact SYN-HAL-0109
     python halaltrace.py find "mono and diglycerides of fatty acids"
     python halaltrace.py audit "Sliced Cheese"
+    python halaltrace.py analytics "Frozen Chicken Nuggets"   # degree, Jaccard, concentration, shortest path
 
 ALL DATA IS SYNTHETIC. Verdicts are rule-based audit support, not a halal determination.
 The final authority is the competent certification body (in Indonesia, BPJPH).
@@ -24,11 +25,12 @@ import sys
 import time
 
 import relate
+import os
 
 from catalog import (ANIMAL_ORIGINS, AS_OF, INGREDIENTS, KIND_LABEL, MEAT_SOURCE, ORIGINS, PRODUCTS,
                      SCENARIO_CERTS, SUPPLY_CHAIN, to_ms, validate_catalog)
 
-DB_PATH = "halaltrace.relate"
+DB_PATH = "data/graph"   # persistent Relate store (directory), committed so judges can open it
 DEFAULT_AS_OF = AS_OF  # fixed "today" so the demo is deterministic
 ROW_LIMIT = 20
 
@@ -397,6 +399,68 @@ def verdict_map(conn) -> dict[str, str]:
 
 
 # --------------------------------------------------------------------------- #
+# 7b. Graph analytics in plain Cypher (Relate has no GDS library)
+# --------------------------------------------------------------------------- #
+def degree_centrality(conn, label: str = "Ingredient", limit: int = 10) -> list[dict]:
+    """Degree = number of relationships per node (in, out, total)."""
+    if label not in ("Product", "Ingredient", "Supplier", "Certificate"):
+        raise ValueError("label must be Product, Ingredient, Supplier or Certificate")
+    cur = conn.cursor()
+    cur.execute(
+        f"""
+        MATCH (n:{label})
+        RETURN coalesce(n.name, n.key, n.no) AS node,
+               count {{ (n)-[]->() }} AS out_degree,
+               count {{ (n)<-[]-() }} AS in_degree,
+               count {{ (n)--() }} AS degree
+        ORDER BY degree DESC, node LIMIT $k
+        """, {"k": limit})
+    return cur.fetchall()
+
+
+def supplier_concentration(conn, limit: int = 10) -> list[dict]:
+    """Single points of failure: how many ingredients and distinct products depend on each supplier."""
+    cur = conn.cursor()
+    cur.execute(
+        """
+        MATCH (s:Supplier)<-[:SUPPLIED_BY]-(i:Ingredient)
+        OPTIONAL MATCH (p:Product)-[:CONTAINS]->(i)
+        RETURN s.name AS supplier, s.kind AS kind,
+               count(DISTINCT i) AS ingredients, count(DISTINCT p) AS products
+        ORDER BY products DESC, supplier LIMIT $k
+        """, {"k": limit})
+    return cur.fetchall()
+
+
+def jaccard_similar_products(conn, product: str, limit: int = 5) -> list[dict]:
+    """Jaccard similarity on shared ingredients: |A n B| / |A u B| (computed in Cypher)."""
+    cur = conn.cursor()
+    cur.execute(
+        """
+        MATCH (a:Product {name: $p})-[:CONTAINS]->(i:Ingredient)<-[:CONTAINS]-(b:Product)
+        WHERE b <> a
+        WITH a, b, count(DISTINCT i) AS shared
+        WITH a, b, shared, count { (a)-[:CONTAINS]->() } AS na, count { (b)-[:CONTAINS]->() } AS nb
+        RETURN b.name AS product, shared, round(toFloat(shared) / (na + nb - shared), 3) AS jaccard
+        ORDER BY jaccard DESC, product LIMIT $k
+        """, {"p": product, "k": limit})
+    return cur.fetchall()
+
+
+def supply_chain_path(conn, product: str, cert: str) -> list[str]:
+    """Shortest path from a product to a certificate (the chain an auditor would follow)."""
+    cur = conn.cursor()
+    cur.execute(
+        """
+        MATCH (p:Product {name: $p}), (c:Certificate {no: $c})
+        MATCH path = shortestPath((p)-[:CONTAINS|DERIVED_FROM|SUPPLIED_BY|OPERATES|HOLDS*..8]-(c))
+        RETURN [n IN nodes(path) | coalesce(n.name, n.key, n.no)] AS chain
+        """, {"p": product, "c": cert})
+    rows = cur.fetchall()
+    return rows[0]["chain"] if rows else []
+
+
+# --------------------------------------------------------------------------- #
 # 8. Demo + self-check
 # --------------------------------------------------------------------------- #
 def show(title: str, obj) -> None:
@@ -409,6 +473,7 @@ def products_with(*keys: str) -> set[str]:
 
 
 def demo(db_path: str = DB_PATH) -> None:
+    os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
     summary = validate_catalog()
     show("0. catalog integrity", summary)
     conn = relate.connect(db_path)
@@ -540,6 +605,20 @@ def demo(db_path: str = DB_PATH) -> None:
     show("   failed calls", failed_calls(conn))
     final = audit_trail(conn, "Fruit Jelly Candy")
     assert any(t["current"] and t["status"] == "doubtful" for t in final), "graph status must equal decide()"
+    # 8) graph analytics in Cypher (Relate has no GDS library)
+    top = degree_centrality(conn, "Ingredient", 3)
+    assert top[0]["node"] == "Salt" and top[0]["degree"] >= top[1]["degree"], "degree ordering"
+    conc = supplier_concentration(conn, 3)
+    assert conc[0]["products"] >= conc[1]["products"] >= conc[2]["products"] and conc[0]["products"] > 10
+    sim = jaccard_similar_products(conn, "Frozen Chicken Nuggets", 3)
+    assert sim and all(0 < r["jaccard"] <= 1 for r in sim)
+    path = supply_chain_path(conn, "Frozen Chicken Nuggets", "SYN-HAL-0204")
+    assert path[0] == "Frozen Chicken Nuggets" and path[-1] == "SYN-HAL-0204", path
+    show("Analytics: top ingredients by degree", top)
+    show("Analytics: supplier concentration", conc)
+    show("Analytics: similar to Frozen Chicken Nuggets (Jaccard)", sim)
+    show("Analytics: shortest path product -> certificate", path)
+
     print("\nALL SELF-CHECKS PASSED")
     conn.close()
 
@@ -578,6 +657,7 @@ def main(argv: list[str]) -> None:
         return demo()
     if cmd == "export":
         return export_web(argv[2] if len(argv) > 2 else "web/data.json")
+    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     conn = relate.connect(DB_PATH)
     if cmd == "setup":
         setup(conn)
@@ -593,6 +673,14 @@ def main(argv: list[str]) -> None:
         out = t.call("find_ingredient", f"cli find {arg}", {"q": embed(arg), "min_score": 0.2}, limit=5)
     elif cmd == "audit":
         out = audit_trail(conn, arg)
+    elif cmd == "analytics":
+        out = {
+            "ingredient_degree": degree_centrality(conn, "Ingredient", 5),
+            "supplier_degree": degree_centrality(conn, "Supplier", 5),
+            "supplier_concentration": supplier_concentration(conn, 5),
+            "similar_products": jaccard_similar_products(conn, arg or "Frozen Chicken Nuggets", 5),
+            "path_to_certificate": supply_chain_path(conn, arg or "Frozen Chicken Nuggets", "SYN-HAL-0204"),
+        }
     else:
         sys.exit(__doc__)
     print(json.dumps(out, ensure_ascii=False, indent=2, default=str))

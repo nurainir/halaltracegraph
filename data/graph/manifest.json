@@ -1,0 +1,280 @@
+{
+  "format_version": 5,
+  "next_node_id": 459,
+  "next_rel_id": 1748,
+  "checkpoint_lsn": 189,
+  "commit_ts": 192,
+  "node_parts": [
+    {
+      "path": "nodes/0-262144-ad8e3f0c42ec3688b6cdf32de89d2e9c.parquet",
+      "id_lo": 0,
+      "id_hi": 262144,
+      "rows": 457,
+      "bytes": 26881
+    }
+  ],
+  "rel_parts": [
+    {
+      "path": "relationships/0-262144-eeaa72bc00baba7340d6a3fbc3490fa2.parquet",
+      "id_lo": 0,
+      "id_hi": 262144,
+      "rows": 1746,
+      "bytes": 20534
+    }
+  ],
+  "bytes_per_node": 58.82056892778993,
+  "bytes_per_rel": 11.760595647193586,
+  "codec": "parquet",
+  "indexes": [
+    {
+      "name": "call_key",
+      "label": "ToolCall",
+      "property": "session#RANGE#call_key"
+    },
+    {
+      "name": "cert_no",
+      "label": "Certificate",
+      "property": "no#RANGE#cert_no"
+    },
+    {
+      "name": "facility_name",
+      "label": "Facility",
+      "property": "name#RANGE#facility_name"
+    },
+    {
+      "name": "ingredient_key",
+      "label": "Ingredient",
+      "property": "key#RANGE#ingredient_key"
+    },
+    {
+      "name": "origin_name",
+      "label": "Origin",
+      "property": "name#RANGE#origin_name"
+    },
+    {
+      "name": "product_name",
+      "label": "Product",
+      "property": "name#RANGE#product_name"
+    },
+    {
+      "name": "session_id",
+      "label": "Session",
+      "property": "id#RANGE#session_id"
+    },
+    {
+      "name": "supplier_name",
+      "label": "Supplier",
+      "property": "name#RANGE#supplier_name"
+    }
+  ],
+  "constraints": [
+    {
+      "name": "call_key",
+      "relationship": false,
+      "label": "ToolCall",
+      "properties": [
+        "session",
+        "seq"
+      ],
+      "kind": "key",
+      "property_type": null
+    },
+    {
+      "name": "cert_no",
+      "relationship": false,
+      "label": "Certificate",
+      "properties": [
+        "no"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "facility_name",
+      "relationship": false,
+      "label": "Facility",
+      "properties": [
+        "name"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "ingredient_key",
+      "relationship": false,
+      "label": "Ingredient",
+      "properties": [
+        "key"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "origin_name",
+      "relationship": false,
+      "label": "Origin",
+      "properties": [
+        "name"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "product_name",
+      "relationship": false,
+      "label": "Product",
+      "properties": [
+        "name"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "session_id",
+      "relationship": false,
+      "label": "Session",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "supplier_name",
+      "relationship": false,
+      "label": "Supplier",
+      "properties": [
+        "name"
+      ],
+      "kind": "unique",
+      "property_type": null
+    }
+  ],
+  "theater": {
+    "databases": {
+      "neo4j": [
+        25,
+        false
+      ],
+      "system": [
+        25,
+        false
+      ],
+      "system_ontologies": [
+        25,
+        false
+      ]
+    },
+    "index_details": {
+      "call_key": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "ToolCall"
+        ],
+        "properties": [
+          "session",
+          "seq"
+        ],
+        "with_properties": []
+      },
+      "cert_no": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Certificate"
+        ],
+        "properties": [
+          "no"
+        ],
+        "with_properties": []
+      },
+      "facility_name": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Facility"
+        ],
+        "properties": [
+          "name"
+        ],
+        "with_properties": []
+      },
+      "ingredient_key": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Ingredient"
+        ],
+        "properties": [
+          "key"
+        ],
+        "with_properties": []
+      },
+      "origin_name": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Origin"
+        ],
+        "properties": [
+          "name"
+        ],
+        "with_properties": []
+      },
+      "product_name": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Product"
+        ],
+        "properties": [
+          "name"
+        ],
+        "with_properties": []
+      },
+      "session_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Session"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "supplier_name": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Supplier"
+        ],
+        "properties": [
+          "name"
+        ],
+        "with_properties": []
+      }
+    },
+    "index_options": {
+      "call_key": {},
+      "cert_no": {},
+      "facility_name": {},
+      "ingredient_key": {},
+      "origin_name": {},
+      "product_name": {},
+      "session_id": {},
+      "supplier_name": {}
+    },
+    "graph_types": {},
+    "current_graph_type": {
+      "node_types": [],
+      "edge_types": [],
+      "constraints": [],
+      "drop_constraint_names": []
+    },
+    "derived_constraints": {}
+  },
+  "query_engine": "in-memory",
+  "write_engine": "local"
+}

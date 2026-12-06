@@ -19,3 +19,6 @@ Save the logo as `web/assets/its-logo.png` (see `web/assets/README.md`). A text 
 ## Notes
 - In-memory database; "Reset data" calls `db.reset()`. Durable OPFS storage needs a dedicated worker and is not used yet.
 - All data is synthetic. Verdicts are rule-based audit support, not a halal determination.
+
+## AI assistance
+This UI was developed with the help of Claude (Anthropic) under the developer's direction. See the top-level README.
