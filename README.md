@@ -3,64 +3,54 @@
 ## Tagline
 *Trace halal status from product to ingredient, slaughterhouse, supplier and certificate, with an audit trail for every conclusion.*
 
-## Inspiration
-Halal status isn't a label on the box. It's a chain: product → ingredient → derived ingredient → supplier → facility → certificate. Sugar, salt, flour and processed seasonings sit in almost every product. Chicken and beef must come from a certified slaughterhouse. Additives such as gelatin, E471, rennet, L-cysteine and carmine can each come from halal or questionable sources. The evidence lives in PDFs and spreadsheets, so a simple question like *"if this slaughterhouse's certificate lapses, which products are affected?"* takes hours.
+## Use case
+Checking whether a product is halal means following a chain: product → ingredient → origin → supplier → halal certificate. A single revoked or expired certificate can silently change the status of many products. HalalTrace Graph models that chain as a graph so the impact of a change can be traced, and every verdict is stored with the evidence behind it.
 
-## What it does
-- **Models a 50-product catalog** (63 ingredients, 27 suppliers) as a graph: products, ingredients (including derived ones), origins, suppliers, facilities and certificates.
-- **Enforces supply-chain rules in the data and the verdict engine:**
-  - every ingredient has a supplier;
-  - sugar, salt, flour and starches, and processed seasonings are *critical* ingredients whose supplier must hold a valid halal certificate;
-  - **chicken must come from a certified poultry slaughterhouse (RPU) and beef from a certified abattoir (RPH)**. Meat from any other kind of supplier is flagged as doubtful, even if that supplier holds a certificate.
-- **Matches messy label text to canonical ingredients** with vector similarity. English and Indonesian label wording both work: "mono and diglycerides of fatty acids" and "mono dan digliserida asam lemak" both resolve to E471.
-- **Issues a rule-based verdict** (halal / doubtful (syubhat) / haram) with readable reasons, e.g. "Gelatin: certificate SYN-HAL-0109 expired". In the seeded catalog: 40 halal, 8 doubtful, 2 haram. All 17 chicken and beef products come from certified slaughterhouses.
-- **Answers impact questions in one traversal.** Revoke one poultry slaughterhouse's certificate and three chicken products flip from halal to doubtful. Revoke an enzyme supplier's certificate and cheese, bread and biscuits flip. Certificates expiring within 30 days raise warnings before they become problems.
-- **Keeps provenance.** Every verdict links to the tool call that gathered its evidence, the agent that ran it, and the nodes it touched. The old verdict stays as history. Failed calls are recorded as `rolled_back` with a hint on how to fix them.
-- **Runs entirely in the browser** through Relate's WebAssembly build: interactive graph, audit panel, live tool-call log and the Cypher behind each call.
+The relationships that matter:
+- `Product -[:CONTAINS]-> Ingredient` and `Ingredient -[:DERIVED_FROM]-> Ingredient` (sub-ingredients)
+- `Ingredient -[:HAS_ORIGIN]-> Origin` (plant, mineral, chicken, beef, pork, insect, unknown)
+- `Ingredient -[:SUPPLIED_BY]-> Supplier`, `Supplier -[:OPERATES]-> Facility`, `Supplier -[:HOLDS]-> Certificate`
+- `Product -[:HAS_VERDICT]-> Verdict -[:BASED_ON]-> ToolCall -[:TOUCHED]-> (nodes read or changed)`
 
-## How we built it
-**Relate features used**
-- Embedded Python package for the agent side and `@relate/relate-wasm` for the browser, with no server in either.
-- Cypher with `NODE KEY (session, seq)` constraints, `CALL () { … }` subqueries, variable-length traversal for derived ingredients, and `vector.similarity.cosine`.
-- **One statement per tool call:** the tool's Cypher, the `ToolCall` node and its `TOUCHED` edges commit together or not at all, following the cookbook pattern. A constraint violation leaves no partial write.
-- A read-only connection to the same store for dashboards.
+Rules enforced by the data and the verdict engine:
+- Every ingredient has a supplier.
+- Sugar, salt, flour/starches and processed seasonings are critical ingredients; their supplier needs a valid halal certificate.
+- Chicken must come from a certified poultry slaughterhouse (RPU), beef from a certified abattoir (RPH).
+- Pork is haram. Insect-derived (e.g. carmine) and unknown-origin critical ingredients, a missing or expired certificate, or meat from the wrong supplier type make a product doubtful (syubhat). A certificate expiring within 30 days raises a warning.
 
-**Three agent roles** share one graph through separate sessions: an *Ingredient Parser* (vector search), a *Supplier Auditor* (certificate checks and impact analysis) and a *Verdict Agent* (rules, then a write linked to its evidence through `BASED_ON`).
+All data is synthetic: this is audit support, not a halal determination. The seed covers 50 products, 63 ingredients and 27 suppliers.
 
-**One source of truth.** The catalog, schema, tool Cypher and tracer template live in Python and are exported to JSON, so the browser app and the Python agents run identical queries. A validator checks the catalog rules, and a self-check script asserts expected verdicts, atomic rollback, unique `(session, seq)`, one current verdict per product, and the slaughterhouse rule itself.
+## How it uses Relate
+- Mode: single file (a persistent Relate store on disk) for the Python engine; in memory for the browser (WASM) UI
+- Why this mode: the Python engine needs a graph that survives between runs, so the audit trail can be queried later and a read-only connection can inspect it while a writer is open. The browser build has nothing to install and no persistence requirement, so it rebuilds the graph in memory on load (with a Reset button).
+- What the graph models: products, ingredients, origins, suppliers, facilities, certificates, verdicts, agent sessions and tool calls. Each tool call is one statement that does its work, records a `ToolCall` node and links it to the nodes it touched (the tool-call provenance pattern). Failed calls are recorded as `rolled_back`. Verdicts link to the tool calls they are based on. Vector search over ingredient names uses `vector.similarity.cosine`.
 
-## Challenges
-- **Our own audit trail caught a bug.** A tracer parameter named `status` collided with a tool parameter, so verdicts were stored as `committed` instead of `halal` or `doubtful`. The in-memory result looked right, and only querying the provenance in the graph exposed it. We namespaced tracer parameters (`tc_*`) and added an assertion that graph state equals the computed verdict.
-- **Modelling "who supplied the meat", not just "is it certified".** A certificate alone isn't enough: a certified trader is not a slaughterhouse. We gave suppliers a `kind` and made the rule compare the meat's origin with the supplier's kind.
-- **Concurrency model.** Relate allows one writer per store and its connections are thread-affine. Instead of fighting that, we model multiple agents as separate sessions on one writer connection, with atomic statements and read-only readers alongside.
-- **Offline-friendly vector search.** A lightweight character-trigram hash embedding, identical in Python and JavaScript, keeps the demo free of model downloads.
+## Setup and run
+Prerequisites: Python 3.10+ (for the engine) and any modern browser (for the UI).
 
-## Accomplishments
-A complete loop from messy label text to an explainable verdict across 50 products, running with no backend. Every conclusion traces back to evidence, and every failure is recorded rather than hidden.
+Python engine:
 
-## What we learned
-Provenance is most valuable when it's queryable in the same graph as the data. "Who read this ingredient, and what did they conclude?" is just another Cypher query.
+    pip install -r requirements.txt   # installs relate-db
+    python catalog.py                 # validate the synthetic catalog
+    python halaltrace.py setup        # create the graph from the seed data
+    python halaltrace.py demo         # full scenario run with self-checks (first result)
+    python halaltrace.py export       # write web/data.json for the UI
 
-## What's next
-- Replace the toy embedding with a real multilingual model and a vector index.
-- Let an LLM agent read label photos and handle ambiguous doubtful cases, with the rule engine as the guardrail.
-- Persist graphs in the browser via OPFS and pull supplier subgraphs from Neo4j.
-- Load real certificate registries instead of synthetic data.
+Other commands: `judge`, `impact`, `find`, `audit` (see `python halaltrace.py --help`).
 
-## Important note
-All data is **synthetic** (certificate numbers are prefixed `SYN-`, and companies are fictional). HalalTrace is an audit-support tool, **not** a halal determination. Final authority rests with the competent certification body (in Indonesia, BPJPH).
+Web UI (WASM, nothing to install beyond Python's static server):
 
-## Built with
-Relate by Neo4j · Cypher · Python · WebAssembly (@relate/relate-wasm) · JavaScript (ES modules) · SVG
-
-## Python
-    pip install -r requirements.txt
-    python catalog.py          # validate the catalog
-    python halaltrace.py demo  # full scenario run with self-checks
-    python halaltrace.py export
-
-## Web (WASM)
     python -m http.server 8000 -d web
+
+Then open http://localhost:8000. Live demo: https://nurainir.github.io/halaltracegraph/
+
+## Where the data lives
+- Persistent store: `halaltrace.relate` in the repo root, created by `python halaltrace.py setup` (and used by `demo`). It is generated, so it is not committed; delete it to start over.
+- Seed data: `catalog.py` (the single source of truth); `web/data.json` is exported from it.
+- Browser graph: in memory only, rebuilt from `web/data.json` on each page load.
+
+## AI assistance disclosure
+The code in this repository (Python engine, synthetic catalog, WASM web UI and demo-video tooling) was written with the help of [Claude](https://claude.ai) by Anthropic, working under the direction of the developer, Nur Aini Rakhmawati. Claude also ran the self-checks and UI tests in its own sandbox. All data is synthetic.
 
 ## Try it
 - Code:  [Github URL](https://github.com/nurainir/halaltracegraph/)`
