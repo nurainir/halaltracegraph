@@ -32,7 +32,7 @@ for s, k, f, no, iss, u in SUPPLY_CHAIN:
         out.append(f"MATCH (f:Facility {{name: {lit(f)}}}), (c:Certificate {{no: {lit(no)}}}) CREATE (f)-[:HOLDS]->(c);")
 out += ["", "// ---- 4. Ingredient nodes (with 96-dim embedding for vector search) ----"]
 for k, n, a, crit, o, s, d in INGREDIENTS:
-    out.append(f"CREATE (:Ingredient {{key: {lit(k)}, name: {lit(n)}, aliases: {lit(a)}, critical: {lit(crit)}, emb: {lit(h.embed(f'{n} {a}'))}}});")
+    out.append(f"CREATE (:Ingredient {{key: {lit(k)}, name: {lit(n)}, aliases: {lit(a)}, critical: {lit(crit)}, emb: vector({lit(h.embed(f'{n} {a}'))}, 96, FLOAT32)}});")
 out += ["", "// ---- 5. Ingredient relationships: HAS_ORIGIN, SUPPLIED_BY, DERIVED_FROM ----"]
 for k, n, a, crit, o, s, d in INGREDIENTS:
     if o: out.append(f"MATCH (i:Ingredient {{key: {lit(k)}}}), (o:Origin {{name: {lit(o)}}}) CREATE (i)-[:HAS_ORIGIN]->(o);")

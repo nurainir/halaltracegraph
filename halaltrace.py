@@ -52,11 +52,16 @@ SCHEMA = [
     "CREATE CONSTRAINT session_id IF NOT EXISTS FOR (s:Session) REQUIRE s.id IS UNIQUE",
     # as in the cookbook: one ToolCall per (session, seq)
     "CREATE CONSTRAINT call_key IF NOT EXISTS FOR (c:ToolCall) REQUIRE (c.session, c.seq) IS NODE KEY",
+    # Vector index (Relate docs: guides/cypher/vector-search). Dotted option keys must be quoted.
+    "CREATE VECTOR INDEX ingredient_emb IF NOT EXISTS FOR (i:Ingredient) ON (i.emb) "
+    "OPTIONS {indexConfig: {`vector.dimensions`: 96, `vector.similarity_function`: 'cosine'}}",
+    # Full-text index (Relate docs: guides/cypher/full-text-and-hybrid-search). BM25 over name + aliases.
+    "CREATE FULLTEXT INDEX ingredient_text IF NOT EXISTS FOR (i:Ingredient) ON EACH [i.name, i.aliases]",
 ]
 
 
 # --------------------------------------------------------------------------- #
-# 2. Lightweight embedding for vector search (no external model)
+# 2. Caller-supplied embedding for the Relate vector index (deterministic hash embedder; swap in a real model)
 #    FNV-1a hash of character trigrams -> 96-dim L2-normalised vector (identical in the JS UI).
 # --------------------------------------------------------------------------- #
 DIM = 96
@@ -67,6 +72,12 @@ def fnv1a(s: str) -> int:
     for b in s.encode("utf-8"):
         h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
     return h
+
+
+def ft_query(text: str) -> str:
+    """Make free text safe for a full-text query: words only (no ^, ~, quotes or operators)."""
+    words = re.findall(r"[a-z0-9]+", text.lower())
+    return " ".join(words) or "zzzz"
 
 
 def embed(text: str) -> list[float]:
@@ -107,7 +118,8 @@ def seed_statements() -> list[tuple[str, dict]]:
         """
         UNWIND $rows AS r
         MERGE (i:Ingredient {key: r.key})
-        SET i.name = r.name, i.aliases = r.aliases, i.critical = r.critical, i.emb = r.emb
+        SET i.name = r.name, i.aliases = r.aliases, i.critical = r.critical,
+            i.emb = vector(r.emb, 96, FLOAT32)
         """, {"rows": ing_rows}))
     out.append((
         """
@@ -154,12 +166,26 @@ def open_session(conn, session_id: str, agent: str) -> None:
 TOOLS = {
     # Vector search: match free label text to canonical ingredients
     "find_ingredient": ("read", """
-        MATCH (i:Ingredient)
-        WITH i, vector.similarity.cosine(i.emb, $q) AS score
-        WHERE score >= $min_score
-        ORDER BY score DESC LIMIT $tc_lim
+        CALL () {
+          MATCH (i:Ingredient)
+          SEARCH i IN (VECTOR INDEX ingredient_emb FOR $q LIMIT $tc_lim) SCORE AS score
+          WHERE score >= $min_score
+          WITH i ORDER BY score DESC, i.key
+          WITH collect(i) AS ns
+          UNWIND range(0, size(ns) - 1) AS n
+          RETURN ns[n] AS i, 'vector' AS list, n + 1 AS rank
+          UNION ALL
+          MATCH (i:Ingredient)
+          SEARCH i IN (FULLTEXT INDEX ingredient_text FOR $text LIMIT $tc_lim) SCORE AS score
+          WITH i ORDER BY score DESC, i.key
+          WITH collect(i) AS ns
+          UNWIND range(0, size(ns) - 1) AS n
+          RETURN ns[n] AS i, 'fulltext' AS list, n + 1 AS rank
+        }
+        WITH i, sum(1.0 / (60 + rank)) AS rrf, collect(list) AS via
+        ORDER BY rrf DESC, i.key LIMIT $tc_lim
         RETURN {key: i.key, name: i.name, critical: i.critical,
-                score: round(score * 1000) / 1000} AS answer, [i] AS touched
+                score: round(rrf * 10000) / 10000, via: via} AS answer, [i] AS touched
     """),
     # Findings per ingredient, including derived ingredients up to 3 levels
     "collect_findings": ("read", """
@@ -199,7 +225,7 @@ TOOLS = {
         RETURN {product: p.name, status: v.status, reasons: v.reasons} AS answer, [p, v, old] AS touched
     """),
     "add_ingredient": ("write", """
-        CREATE (i:Ingredient {key: $key, name: $ing_name, aliases: $aliases, critical: $critical, emb: $emb})
+        CREATE (i:Ingredient {key: $key, name: $ing_name, aliases: $aliases, critical: $critical, emb: vector($emb, 96, FLOAT32)})
         RETURN {key: i.key, name: i.name} AS answer, [i] AS touched
     """),
     # Simulate a certificate change (revoke / renew)
@@ -491,11 +517,11 @@ def demo(db_path: str = DB_PATH) -> None:
 
     # 1) vector search
     r = parser.call("find_ingredient", "label: 'mono and diglycerides of fatty acids'",
-                    {"q": embed("mono and diglycerides of fatty acids"), "min_score": 0.2}, limit=3)
-    show("1. find_ingredient (vector search)", r["rows"])
+                    {"q": embed("mono and diglycerides of fatty acids"), "text": ft_query("mono and diglycerides of fatty acids"), "min_score": 0.2}, limit=3)
+    show("1. find_ingredient (hybrid: vector + full-text, RRF)", r["rows"])
     assert r["rows"][0]["key"] == "e471", "fuzzy match must find E471"
     r2 = parser.call("find_ingredient", "label: 'mono dan digliserida asam lemak'",
-                     {"q": embed("mono dan digliserida asam lemak"), "min_score": 0.2}, limit=3)
+                     {"q": embed("mono dan digliserida asam lemak"), "text": ft_query("mono dan digliserida asam lemak"), "min_score": 0.2}, limit=3)
     assert r2["rows"][0]["key"] == "e471", "Indonesian label text must also find E471"
 
     # 2) verdicts for all 50 products
@@ -670,7 +696,7 @@ def main(argv: list[str]) -> None:
     elif cmd == "impact":
         out = t.call("impact_of_cert", f"cli impact {arg}", {"cert": arg})
     elif cmd == "find":
-        out = t.call("find_ingredient", f"cli find {arg}", {"q": embed(arg), "min_score": 0.2}, limit=5)
+        out = t.call("find_ingredient", f"cli find {arg}", {"q": embed(arg), "text": ft_query(arg), "min_score": 0.2}, limit=5)
     elif cmd == "audit":
         out = audit_trail(conn, arg)
     elif cmd == "analytics":

@@ -36,6 +36,12 @@ Python engine:
 
 Other commands: `judge`, `impact`, `find`, `audit`, `analytics`.
 
+## Search: full-text, vector and hybrid
+- Full-text index: `CREATE FULLTEXT INDEX ingredient_text FOR (i:Ingredient) ON EACH [i.name, i.aliases]` (BM25; the aliases include Indonesian names such as "gula pasir"). Query: `SEARCH i IN (FULLTEXT INDEX ingredient_text FOR $text LIMIT n) SCORE AS score`. User text is reduced to plain words first (`ft_query()`), because `^`, `~` and quotes cause syntax errors.
+- Vector index: `CREATE VECTOR INDEX ingredient_emb ... ON (i.emb)`, 96 dimensions, cosine, vectors stored with `vector(list, 96, FLOAT32)`. Query: `SEARCH i IN (VECTOR INDEX ingredient_emb FOR $q LIMIT n) SCORE AS score`.
+- Hybrid: the two ranked lists are fused with reciprocal rank fusion, each list adding `1 / (60 + rank)`. BM25 and vector scores are not comparable, so only ranks are combined. Results show which list matched (`via`). The Relate guide describes `COMBINE ... USING WRRF` as a preview without syntax, so RRF is written in plain Cypher.
+- Embeddings: Relate stores and searches vectors but does not create them. This project has no embedding-model API, so it uses a small deterministic hashed character-trigram embedder (`embed()`, 96 dims, same code in Python and JavaScript). It matches spelling, not meaning. To use a real model, replace `embed()` and the dimension, then re-run `python halaltrace.py demo`.
+
 ## Graph analytics
 Relate is an embedded Cypher engine and does not ship the Neo4j Graph Data Science (GDS) library (`CALL gds.*` returns `ProcedureNotFound`). The equivalent measures are computed in Cypher:
 
@@ -72,4 +78,4 @@ Then open http://localhost:8000. Live demo: https://nurainir.github.io/halaltrac
 - Browser graph: in memory only, rebuilt from `web/data.json` on each page load, so it is not saved. The demo video shows it live.
 
 ## AI assistance disclosure
-The code in this repository (Python engine, synthetic catalog, WASM web UI and demo-video tooling) was written with the help of [Claude](https://claude.ai) by Anthropic, working under the direction of the developer, Nur Aini Rakhmawati. Claude also ran the self-checks and UI tests in its own sandbox. All data is synthetic.
+The code in this repository (Python engine, synthetic catalog, WASM web UI) was written with the help of [Claude](https://claude.ai) by Anthropic, working under the direction of the developer, Nur Aini Rakhmawati. Claude also ran the self-checks and UI tests in its own sandbox. All data is synthetic.

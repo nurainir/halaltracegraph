@@ -64,6 +64,10 @@ function fnv1a(str) {
   for (const b of new TextEncoder().encode(str)) x = Math.imul(x ^ b, 0x01000193) >>> 0;
   return x;
 }
+// words only: safe for a full-text query (no ^, ~, quotes or operators)
+function ftQuery(text) {
+  return (text.toLowerCase().match(/[a-z0-9]+/g) || []).join(" ") || "zzzz";
+}
 function embed(text) {
   let t = " " + text.toLowerCase().replace(/[^a-z0-9 ]+/g, " ") + " ";
   t = t.replace(/\s+/g, " ");
@@ -461,15 +465,15 @@ async function main() {
   $("#find-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const text = $("#find-q").value.trim(); if (!text) return;
-    const r = call("parser", "find_ingredient", `label: '${text}'`, { q: embed(text), min_score: 0.3 }, 5);
+    const r = call("parser", "find_ingredient", `label: '${text}'`, { q: embed(text), text: ftQuery(text), min_score: 0.3 }, 5);
     const ul = $("#find-results"); ul.replaceChildren();
     if (!r.ok) ul.append(h("li", { class: "muted" }, r.error + " " + r.hint));
     else if (!r.rows.length) ul.append(h("li", { class: "muted" }, "No ingredient is similar enough. Try other keywords."));
     else for (const x of r.rows) {
       const used = qUsedIn(x.key);
       ul.append(h("li", { tabindex: 0, onclick: () => { if (used[0]) { selectProduct(used[0]); selectNode(`i:${x.key}`); } } },
-        h("div", {}, h("strong", {}, x.name), " ", x.critical ? chip("watch", "critical") : null, h("small", {}, `  ${Math.round(x.score * 100)}%`)),
-        h("div", { class: "bar" }, h("i", { style: `width:${Math.round(x.score * 100)}%` })),
+        h("div", {}, h("strong", {}, x.name), " ", x.critical ? chip("watch", "critical") : null, h("small", {}, `  via ${x.via.join(" + ")}`)),
+        h("div", { class: "bar" }, h("i", { style: `width:${Math.round((x.score / (2 / 61)) * 100)}%` })),
         h("small", {}, used.length ? `used in ${listOf(used, 3)}` : "not used by any product")));
     }
     refresh({ keepGraph: true });

@@ -1,3 +1,5 @@
+CREATE VECTOR INDEX `ingredient_emb` FOR (n:`Ingredient`) ON (n.`emb`) OPTIONS {indexConfig: {`vector.default_search_expansion_factor`: 3.0,`vector.dimensions`: 96,`vector.hnsw.ef_construction`: 100,`vector.hnsw.m`: 16,`vector.quantization.type`: 'BINARY',`vector.similarity_function`: 'COSINE'}};
+CREATE FULLTEXT INDEX `ingredient_text` FOR (n:`Ingredient`) ON EACH [n.`name`, n.`aliases`] OPTIONS {indexConfig: {`fulltext.analyzer`: 'standard-no-stop-words',`fulltext.eventually_consistent`: false}};
 CREATE CONSTRAINT `call_key` FOR (n:`ToolCall`) REQUIRE (n.`session`, n.`seq`) IS KEY;
 CREATE CONSTRAINT `cert_no` FOR (n:`Certificate`) REQUIRE (n.`no`) IS UNIQUE;
 CREATE CONSTRAINT `facility_name` FOR (n:`Facility`) REQUIRE (n.`name`) IS UNIQUE;

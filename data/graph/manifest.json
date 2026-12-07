@@ -1,29 +1,29 @@
 {
   "format_version": 5,
-  "next_node_id": 459,
-  "next_rel_id": 1748,
-  "checkpoint_lsn": 189,
-  "commit_ts": 192,
+  "next_node_id": 3213,
+  "next_rel_id": 12236,
+  "checkpoint_lsn": 1283,
+  "commit_ts": 1353,
   "node_parts": [
     {
-      "path": "nodes/0-262144-ad8e3f0c42ec3688b6cdf32de89d2e9c.parquet",
+      "path": "nodes/0-262144-f7be7dff0bdbc7821bc4c431f5d9451c.parquet",
       "id_lo": 0,
       "id_hi": 262144,
       "rows": 457,
-      "bytes": 26881
+      "bytes": 29773
     }
   ],
   "rel_parts": [
     {
-      "path": "relationships/0-262144-eeaa72bc00baba7340d6a3fbc3490fa2.parquet",
+      "path": "relationships/0-262144-279d9fb4fad5f5edf169bcb48060b384.parquet",
       "id_lo": 0,
       "id_hi": 262144,
       "rows": 1746,
-      "bytes": 20534
+      "bytes": 20573
     }
   ],
-  "bytes_per_node": 58.82056892778993,
-  "bytes_per_rel": 11.760595647193586,
+  "bytes_per_node": 65.05886504857006,
+  "bytes_per_rel": 11.778865697338023,
   "codec": "parquet",
   "indexes": [
     {
@@ -42,9 +42,19 @@
       "property": "name#RANGE#facility_name"
     },
     {
+      "name": "ingredient_emb",
+      "label": "Ingredient",
+      "property": "emb#VECTOR#ingredient_emb"
+    },
+    {
       "name": "ingredient_key",
       "label": "Ingredient",
       "property": "key#RANGE#ingredient_key"
+    },
+    {
+      "name": "ingredient_text",
+      "label": "Ingredient",
+      "property": "name,aliases#FULLTEXT#ingredient_text"
     },
     {
       "name": "origin_name",
@@ -200,6 +210,17 @@
         ],
         "with_properties": []
       },
+      "ingredient_emb": {
+        "kind": "Vector",
+        "relationship": false,
+        "labels": [
+          "Ingredient"
+        ],
+        "properties": [
+          "emb"
+        ],
+        "with_properties": []
+      },
       "ingredient_key": {
         "kind": "Range",
         "relationship": false,
@@ -208,6 +229,18 @@
         ],
         "properties": [
           "key"
+        ],
+        "with_properties": []
+      },
+      "ingredient_text": {
+        "kind": "Fulltext",
+        "relationship": false,
+        "labels": [
+          "Ingredient"
+        ],
+        "properties": [
+          "name",
+          "aliases"
         ],
         "with_properties": []
       },
@@ -260,7 +293,53 @@
       "call_key": {},
       "cert_no": {},
       "facility_name": {},
+      "ingredient_emb": {
+        "indexConfig": {
+          "t": "map",
+          "v": {
+            "vector.default_search_expansion_factor": {
+              "t": "float",
+              "v": 3.0
+            },
+            "vector.dimensions": {
+              "t": "int",
+              "v": 96
+            },
+            "vector.hnsw.ef_construction": {
+              "t": "int",
+              "v": 100
+            },
+            "vector.hnsw.m": {
+              "t": "int",
+              "v": 16
+            },
+            "vector.quantization.type": {
+              "t": "string",
+              "v": "BINARY"
+            },
+            "vector.similarity_function": {
+              "t": "string",
+              "v": "COSINE"
+            }
+          }
+        }
+      },
       "ingredient_key": {},
+      "ingredient_text": {
+        "indexConfig": {
+          "t": "map",
+          "v": {
+            "fulltext.analyzer": {
+              "t": "string",
+              "v": "standard-no-stop-words"
+            },
+            "fulltext.eventually_consistent": {
+              "t": "bool",
+              "v": false
+            }
+          }
+        }
+      },
       "origin_name": {},
       "product_name": {},
       "session_id": {},
