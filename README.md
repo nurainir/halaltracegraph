@@ -19,6 +19,8 @@ The relationships that matter:
 - `Ingredient -[:SUPPLIED_BY]-> Supplier`, `Supplier -[:OPERATES]-> Facility`, `Supplier -[:HOLDS]-> Certificate`
 - `Product -[:HAS_VERDICT]-> Verdict -[:BASED_ON]-> ToolCall -[:TOUCHED]-> (nodes read or changed)`
 
+![schema](https://d112y698adiu2z.cloudfront.net/photos/production/software_photos/006/119/506/datas/gallery.jpg
+
 Rules enforced by the data and the verdict engine:
 - Every ingredient has a supplier.
 - Sugar, salt, flour/starches and processed seasonings are critical ingredients; their supplier needs a valid halal certificate.
