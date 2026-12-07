@@ -1,6 +1,15 @@
 # HalalTrace Graph
 Trace a product's halal status through its ingredients, suppliers, slaughterhouses and certificates, with an audit trail for every verdict.
 
+```mermaid
+flowchart LR
+    A["Synthetic data<br/>50 products · 63 ingredients<br/>27 suppliers"] --> B["Python engine<br/>rules + tool calls"]
+    B --> C[("Relate graph<br/>saved in data/graph/")]
+    B -->|export| D["Web UI<br/>Relate WASM, in memory"]
+    C -->|"audit trail<br/>(tool calls, verdicts)"| B
+    D --> E(["User / judge"])
+```
+
 ## Use case
 Checking whether a product is halal means following a chain: product → ingredient → origin → supplier → halal certificate. A single revoked or expired certificate can silently change the status of many products. HalalTrace Graph models that chain as a graph so the impact of a change can be traced, and every verdict is stored with the evidence behind it.
 
@@ -43,7 +52,6 @@ Other commands: `judge`, `impact`, `find`, `audit`, `analytics`.
 - Embeddings: Relate stores and searches vectors but does not create them. This project has no embedding-model API, so it uses a small deterministic hashed character-trigram embedder (`embed()`, 96 dims, same code in Python and JavaScript). It matches spelling, not meaning. To use a real model, replace `embed()` and the dimension, then re-run `python halaltrace.py demo`.
 
 ## Graph analytics
-Relate is an embedded Cypher engine and does not ship the Neo4j Graph Data Science (GDS) library (`CALL gds.*` returns `ProcedureNotFound`). The equivalent measures are computed in Cypher:
 
 | Measure | Function | Cypher building blocks |
 |---|---|---|
@@ -53,7 +61,7 @@ Relate is an embedded Cypher engine and does not ship the Neo4j Graph Data Scien
 | Shortest path product → certificate | `supply_chain_path` | `shortestPath()` |
 | Text similarity | `find_ingredient` | `vector.similarity.cosine` |
 
-Run `python halaltrace.py analytics "Frozen Chicken Nuggets"`. Algorithms that need iteration (PageRank, community detection) would have to be run outside the database, for example by pulling the subgraph into Python.
+Run `python halaltrace.py analytics "Frozen Chicken Nuggets"`. 
 
 Web UI (WASM, nothing to install beyond Python's static server):
 
